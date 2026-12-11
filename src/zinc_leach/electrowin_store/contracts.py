@@ -10,6 +10,14 @@ class ConcurrentVersionError(RuntimeError):
     """Raised when a watermark commit or rollback fails optimistic lock validation."""
 
 
+class PublishedPolicyImmutableError(RuntimeError, ValueError):
+    """Raised when an already published ``policy_tag`` is re-submitted with a different body.
+
+    Published purification rule versions are append-only audit records: changing a rule
+    requires publishing a new ``policy_tag`` rather than rewriting the existing one.
+    """
+
+
 class PolicyAbsentError(KeyError):
     """Raised when a referenced purification policy tag does not exist."""
 

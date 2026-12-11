@@ -6,6 +6,7 @@ from zinc_leach.electrowin_store.contracts import (
     FlaggedCellEntry,
     PlantEventRecord,
     PolicyAbsentError,
+    PublishedPolicyImmutableError,
     PurifyPolicy,
     ReplayReceipt,
 )
@@ -18,6 +19,7 @@ __all__ = [
     "FlaggedCellEntry",
     "PlantEventRecord",
     "PolicyAbsentError",
+    "PublishedPolicyImmutableError",
     "PurifyPolicy",
     "ReplayReceipt",
 ]

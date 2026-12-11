@@ -10,10 +10,12 @@ from urllib.parse import urlsplit
 from zinc_leach.electrowin_store.contracts import (
     ConcurrentVersionError,
     PolicyAbsentError,
+    PublishedPolicyImmutableError,
     PurifyPolicy,
 )
 from zinc_leach.leach_intake.contracts import LeachAssay
 from zinc_leach.pipeline import ZincPurifyOrchestrator
+from zinc_leach.retraction import RollbackDrainTimeoutError
 
 ZINC_API_ROUTES: tuple[dict[str, str], ...] = (
     {"method": "GET", "route": "/healthz", "purpose": "Liveness probe and active policy version"},
@@ -45,6 +47,10 @@ class ZincLeachRouter:
             return 405, {"error": f"Method not allowed: {http_method}"}
         except ConcurrentVersionError as exc:
             return 409, {"error": str(exc), "kind": "concurrent_version_error"}
+        except PublishedPolicyImmutableError as exc:
+            return 409, {"error": str(exc), "kind": "published_policy_immutable"}
+        except RollbackDrainTimeoutError as exc:
+            return 503, {"error": str(exc), "kind": "rollback_drain_timeout"}
         except PolicyAbsentError as exc:
             return 404, {"error": str(exc), "kind": "policy_absent"}
         except (KeyError, ValueError, json.JSONDecodeError) as exc:
@@ -85,7 +91,7 @@ class ZincLeachRouter:
 
         if route == "/zinc/v1/leach/retract-shard":
             assays = [LeachAssay.from_dict(r) for r in body.get("assays", [])]
-            res = self._orch.retract_shard_and_replay(
+            retract_kwargs: dict[str, Any] = dict(
                 policy_tag=str(body["policy_tag"]),
                 rewind_to_watermark=int(body.get("rewind_to_watermark", 0)),
                 assays=assays,
@@ -94,6 +100,9 @@ class ZincLeachRouter:
                 shift_batch_id=str(body.get("shift_batch_id", "api-retract")),
                 batch_limit=int(body.get("batch_limit", 4)),
             )
+            if "drain_timeout_s" in body:
+                retract_kwargs["drain_timeout_s"] = float(body["drain_timeout_s"])
+            res = self._orch.retract_shard_and_replay(**retract_kwargs)
             return 200, res
 
         if route == "/zinc/v1/leach/equivalence":

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Sequence
 
@@ -17,17 +19,49 @@ from zinc_leach.leach_intake.contracts import LeachAssay
 from zinc_leach.leach_intake.service import LeachIntakeRouter
 from zinc_leach.purity_reconcile.service import PurityReconciler
 from zinc_leach.residue_gate.service import ResidueSafetyGate
+from zinc_leach.retraction import (
+    InFlightBatchTracker,
+    RollbackDrainTimeoutError,
+    RollbackScheduler,
+    RollbackTimingDecision,
+)
+
+
+@dataclass(frozen=True, kw_only=True)
+class _ShiftPlan:
+    """Side-effect-free recomputation result plus the registry commit fields."""
+
+    result: dict[str, Any]
+    commit_kwargs: dict[str, Any]
+    base_policy_version: int
 
 
 class ZincPurifyOrchestrator:
     """Connects ElectrowinRegistry WAL store with fixed-point aggregation and gradient steps."""
 
-    def __init__(self, db_location: str | Path = ":memory:") -> None:
+    def __init__(
+        self,
+        db_location: str | Path = ":memory:",
+        *,
+        drain_timeout_s: float = 10.0,
+    ) -> None:
         self._registry = ElectrowinRegistry(db_location)
+        self._in_flight = InFlightBatchTracker()
+        self._scheduler = RollbackScheduler(self._in_flight, drain_timeout_s=drain_timeout_s)
+        self._drain_timeout_s = float(drain_timeout_s)
 
     @property
     def registry(self) -> ElectrowinRegistry:
         return self._registry
+
+    @property
+    def in_flight(self) -> InFlightBatchTracker:
+        """Per-policy in-flight batch tracker used by the rollback timing decision."""
+        return self._in_flight
+
+    @property
+    def rollback_scheduler(self) -> RollbackScheduler:
+        return self._scheduler
 
     def close(self) -> None:
         self._registry.close()
@@ -55,25 +89,50 @@ class ZincPurifyOrchestrator:
             epoch_step=wm.epoch_step,
         )
 
-    def execute_shift_batch(
+    def snapshot_at_watermark(
+        self, policy_tag: str, watermark_id: int | None
+    ) -> CementModelSnapshot:
+        """Model snapshot bound to a specific checkpoint (zero snapshot for id 0/None)."""
+        if not watermark_id:
+            # rewind_to_watermark=0 means "before the rule's first checkpoint".
+            return CementModelSnapshot(
+                policy_tag=policy_tag,
+                slopes=tuple(0.0 for _ in ASSAY_METRICS),
+                offset_bias=0.0,
+                epoch_step=0,
+            )
+        wm = self._registry.watermark_by_id(int(watermark_id))
+        if wm is None:
+            raise ValueError(f"Watermark {watermark_id} not found for policy {policy_tag!r}")
+        if wm.policy_tag != policy_tag:
+            raise ValueError(
+                f"Watermark {watermark_id} belongs to policy {wm.policy_tag!r}, "
+                f"not {policy_tag!r}; single-set rollback must stay scoped."
+            )
+        return CementModelSnapshot(
+            policy_tag=wm.policy_tag,
+            slopes=wm.slopes,
+            offset_bias=wm.offset_bias,
+            epoch_step=wm.epoch_step,
+        )
+
+    def rollback_decision(self, policy_tag: str) -> RollbackTimingDecision:
+        """Return the system's immediate-vs-deferred rollback decision with rationale."""
+        return self._scheduler.decide(policy_tag)
+
+    def _build_shift_plan(
         self,
         *,
         policy_tag: str,
         assays: Sequence[LeachAssay],
         shift_batch_id: str,
         batch_limit: int = 4,
-        replay_key: str | None = None,
-        expected_version: int | None = None,
         withdrawn_vessels: set[str] | None = None,
         withdrawn_assays: set[str] | None = None,
-    ) -> dict[str, Any]:
-        if replay_key:
-            found = self._registry.find_replay(replay_key)
-            if found is not None:
-                dup = dict(found.cached_output)
-                dup["replayed_from_ledger"] = True
-                return dup
-
+        prior_snapshot: CementModelSnapshot | None = None,
+        replay_key: str | None = None,
+    ) -> _ShiftPlan:
+        """Run the full pure computation chain without writing any registry state."""
         policy = self._registry.load_policy(policy_tag)
         intake = LeachIntakeRouter(policy).route_assays(
             assays,
@@ -85,16 +144,15 @@ class ZincPurifyOrchestrator:
         reduced = FixedPointCellAggregator(policy_tag).aggregate_batches(scaled)
         gate_decision = ResidueSafetyGate(policy).evaluate_vessels(reduced)
 
-        prior_snap = self.active_snapshot(policy_tag)
-        grad_engine = CementGradientEngine(policy, snapshot=prior_snap)
+        prior = prior_snapshot if prior_snapshot is not None else self.active_snapshot(policy_tag)
+        grad_engine = CementGradientEngine(policy, snapshot=prior)
         grad_engine.fold_all(scaled, vessel_factors=gate_decision.factor_map())
         step_out = grad_engine.commit_step(reduced)
 
         safety = ResidueSafetyGate(policy).verify_plant_safety(gate_decision, step_out)
         delta_rep = PurityReconciler(policy).reconcile_purity_delta(scaled, gate_decision, step_out)
 
-        cur_ver, _, _ = self._registry.state_head()
-        target_ver = cur_ver if expected_version is None else expected_version
+        base_policy_version, _ = self._registry.policy_state_head(policy_tag)
 
         result: dict[str, Any] = {
             "shift_batch_id": shift_batch_id,
@@ -120,21 +178,61 @@ class ZincPurifyOrchestrator:
             "error_reduced": delta_rep.error_reduced,
             "shift_fingerprint": intake.shift_fingerprint,
         }
+        commit_kwargs: dict[str, Any] = {
+            "slopes": step_out.after_snapshot.slopes,
+            "offset_bias": step_out.after_snapshot.offset_bias,
+            "epoch_step": step_out.after_snapshot.epoch_step,
+            "assay_count": reduced.live_assays,
+            "mean_removal_pct": reduced.mean_removal_pct,
+            "shift_fingerprint": intake.shift_fingerprint,
+            "replay_key": replay_key,
+            "shift_batch_id": shift_batch_id,
+            "output_snapshot": result,
+            "flagged_vessels": gate_decision.flagged_tuples(),
+        }
+        return _ShiftPlan(result=result, commit_kwargs=commit_kwargs, base_policy_version=base_policy_version)
 
-        wm = self._registry.advance_watermark(
-            policy_tag=policy_tag,
-            expected_version=target_ver,
-            slopes=step_out.after_snapshot.slopes,
-            offset_bias=step_out.after_snapshot.offset_bias,
-            epoch_step=step_out.after_snapshot.epoch_step,
-            assay_count=reduced.live_assays,
-            mean_removal_pct=reduced.mean_removal_pct,
-            shift_fingerprint=intake.shift_fingerprint,
-            replay_key=replay_key,
-            shift_batch_id=shift_batch_id,
-            output_snapshot=result,
-            flagged_vessels=gate_decision.flagged_tuples(),
-        )
+    def execute_shift_batch(
+        self,
+        *,
+        policy_tag: str,
+        assays: Sequence[LeachAssay],
+        shift_batch_id: str,
+        batch_limit: int = 4,
+        replay_key: str | None = None,
+        expected_version: int | None = None,
+        withdrawn_vessels: set[str] | None = None,
+        withdrawn_assays: set[str] | None = None,
+    ) -> dict[str, Any]:
+        if replay_key:
+            found = self._registry.find_replay(replay_key)
+            if found is not None:
+                dup = dict(found.cached_output)
+                dup["replayed_from_ledger"] = True
+                return dup
+
+        # The slot makes the batch visible to the rollback timing scheduler for
+        # the whole compute-and-commit critical section.
+        with self._in_flight.slot(policy_tag):
+            plan = self._build_shift_plan(
+                policy_tag=policy_tag,
+                assays=assays,
+                shift_batch_id=shift_batch_id,
+                batch_limit=batch_limit,
+                withdrawn_vessels=withdrawn_vessels,
+                withdrawn_assays=withdrawn_assays,
+                replay_key=replay_key,
+            )
+            target_ver = (
+                expected_version if expected_version is not None else plan.base_policy_version
+            )
+            wm = self._registry.advance_watermark(
+                policy_tag=policy_tag,
+                expected_version=target_ver,
+                **plan.commit_kwargs,
+            )
+
+        result = plan.result
         result["watermark_id"] = wm.watermark_id
         result["version_no"] = wm.version_no
         return result
@@ -149,23 +247,71 @@ class ZincPurifyOrchestrator:
         withdrawn_assays: set[str] | None = None,
         shift_batch_id: str = "retracted-shift",
         batch_limit: int = 4,
+        drain_timeout_s: float | None = None,
     ) -> dict[str, Any]:
-        cur_ver, _, _ = self._registry.state_head()
-        self._registry.rewind_watermark(
-            rewind_to_watermark,
-            expected_version=cur_ver,
-            note="late_redissolution_shard_retraction",
-        )
-        rerun = self.execute_shift_batch(
-            policy_tag=policy_tag,
-            assays=assays,
-            shift_batch_id=shift_batch_id,
-            batch_limit=batch_limit,
-            withdrawn_vessels=withdrawn_vessels,
-            withdrawn_assays=withdrawn_assays,
-        )
-        rerun["rewound_to_watermark"] = rewind_to_watermark
+        """Retract a late redissolution shard for ONE rule set and recompute.
+
+        Timing is decided by :class:`RollbackScheduler`: immediate when the rule
+        has no in-flight batch, otherwise deferred until those batches drain.
+        The clean replacement is fully computed before any account is mutated and
+        the scoped rollback + recompute commit are applied atomically by the
+        registry. A recompute or commit failure leaves the original watermark,
+        replay ledger and markers untouched.
+        """
+        timeout_s = self._drain_timeout_s if drain_timeout_s is None else float(drain_timeout_s)
+        decision = self._scheduler.decide(policy_tag)
+        if decision.action == "deferred":
+            started = time.perf_counter()
+            drained = self._in_flight.wait_drained(policy_tag, timeout_s)
+            waited_ms = (time.perf_counter() - started) * 1000.0
+            if not drained:
+                raise RollbackDrainTimeoutError(
+                    f"Policy {policy_tag!r} still has in-flight batches after {timeout_s:.1f}s; "
+                    "deferred rollback aborted before mutation so the original reconciliation ledger "
+                    "is preserved. Retry once the in-flight batches have drained."
+                )
+            decision = decision.with_drain_result(waited_ms=waited_ms, drained=True)
+        decision_payload = decision.to_payload()
+
+        target_id = int(rewind_to_watermark)
+        prior_snapshot = self.snapshot_at_watermark(policy_tag, target_id)
+
+        try:
+            plan = self._build_shift_plan(
+                policy_tag=policy_tag,
+                assays=assays,
+                shift_batch_id=shift_batch_id,
+                batch_limit=batch_limit,
+                withdrawn_vessels=withdrawn_vessels,
+                withdrawn_assays=withdrawn_assays,
+                prior_snapshot=prior_snapshot,
+            )
+            wm = self._registry.replace_policy_lineage(
+                policy_tag=policy_tag,
+                target_watermark_id=target_id,
+                expected_version=None,
+                note="late_redissolution_shard_retraction",
+                decision=decision_payload,
+                **plan.commit_kwargs,
+            )
+        except Exception as exc:
+            # No partial rollback is possible: planning is side-effect free and
+            # the lineage replacement is one transaction. Audit the interruption
+            # and let the caller handle the failure; the original accounts stand.
+            self._registry.record_rollback_failure(
+                policy_tag=policy_tag,
+                target_watermark_id=target_id,
+                error=exc,
+                decision=decision_payload,
+            )
+            raise
+
+        rerun = plan.result
+        rerun["watermark_id"] = wm.watermark_id
+        rerun["version_no"] = wm.version_no
+        rerun["rewound_to_watermark"] = target_id
         rerun["withdrawn_vessels"] = sorted(withdrawn_vessels or ())
+        rerun["rollback_decision"] = decision_payload
         return rerun
 
     def check_equivalence(
@@ -193,6 +339,12 @@ class ZincPurifyOrchestrator:
             "latest_watermark_id": latest_wm,
             "current_policy_tag": cur_pol,
             "policies": self._registry.policy_tags(),
+            "policy_heads": {
+                tag: {"version_no": head_v, "latest_watermark_id": head_wm}
+                for tag, (head_v, head_wm) in (
+                    (tag, self._registry.policy_state_head(tag)) for tag in self._registry.policy_tags()
+                )
+            },
             "watermarks": [
                 {
                     "watermark_id": w.watermark_id,

@@ -45,7 +45,7 @@ CLI `python3 -m zinc_leach.cli` 提供：
 
 - `demo`：载入 `data/zinc_policy.json` 与 `data/zinc_batches.json`，输出净化槽分片聚合、返溶裁决与模型更新水位。
 - `bench --items N --batches B`：执行线性吞吐、P95 单批耗时与 `tracemalloc` 峰值内存统计。
-- `fault-replay`：执行五态等价验证、大基准偏移方差稳定性检查与迟到返溶槽撤回后的无脏态回滚重放。
+- `fault-replay`：执行五态等价验证、大基准偏移方差稳定性检查、迟到返溶槽撤回后的无脏态回滚重放，并追加三组对抗校验：多净化规则并行时单套回退对其余规则水位/返溶标记/重放账的隔离、重放中断失败后原版账保留与重算成功后脱除率对账同无故障重放一致、以及回退时机 `immediate`/`deferred` 决策与理由。
 - `serve --host ... --port ...`：启动基于 `ThreadingHTTPServer` 的 HTTP 服务。
 
 HTTP 接口清单：
