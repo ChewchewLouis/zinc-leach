@@ -1,0 +1,18 @@
+{
+  "policy_tag": "zn-purify-2026-v1",
+  "window_open_ts": 1732000000,
+  "window_close_ts": 1732500000,
+  "assay_norms": {
+    "zinc_dust_g_l": { "ref": 4.2, "span": 0.9, "null_marker": -888.0 },
+    "cell_temp_c": { "ref": 78.0, "span": 5.0, "null_marker": -888.0 },
+    "ph_acidity": { "ref": 4.6, "span": 0.4, "null_marker": -888.0 },
+    "feed_co_ni_mg_l": { "ref": 26.0, "span": 8.0, "null_marker": -888.0 }
+  },
+  "eta_zero": 0.032,
+  "decay_beta": 0.15,
+  "reg_alpha": 0.003,
+  "redissolve_co_limit": 0.65,
+  "orp_redissolve_ceiling": -420.0,
+  "high_cobalt_feed_threshold": 42.0,
+  "flagged_cell_weight_min": 0.09
+}

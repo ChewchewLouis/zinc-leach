@@ -1,0 +1,9 @@
+services:
+  app:
+    build: .
+    ports:
+      - "18515:8000"
+    environment:
+      PYTHONPATH: /opt/zinc_leach/src
+      ZINC_LEACH_DB: /tmp/electrowin_registry.sqlite3
+    restart: unless-stopped

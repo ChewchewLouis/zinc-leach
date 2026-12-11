@@ -1,0 +1,17 @@
+{
+  "shift_batch_id": "zn-shift-20261120-c",
+  "policy_tag": "zn-purify-2026-v1",
+  "assays": [
+    {"assay_id": "a-001", "stage_no": 1, "vessel_tag": "CELL-1A", "captured_ts": 1732010000, "zinc_dust_g_l": 4.4, "cell_temp_c": 79.2, "ph_acidity": 4.55, "feed_co_ni_mg_l": 24.5, "redissolve_co_mg_l": 0.18, "orp_mv": -540.0, "removal_pct": 94.2, "cell_offline": false},
+    {"assay_id": "a-002", "stage_no": 1, "vessel_tag": "CELL-1A", "captured_ts": 1732046000, "zinc_dust_g_l": 4.5, "cell_temp_c": 79.6, "ph_acidity": 4.52, "feed_co_ni_mg_l": 25.1, "redissolve_co_mg_l": 0.16, "orp_mv": -548.0, "removal_pct": 94.8, "cell_offline": false},
+    {"assay_id": "a-003", "stage_no": 1, "vessel_tag": "CELL-1B", "captured_ts": 1732082000, "zinc_dust_g_l": 5.3, "cell_temp_c": 82.4, "ph_acidity": 4.45, "feed_co_ni_mg_l": 47.8, "redissolve_co_mg_l": 0.34, "orp_mv": -532.0, "removal_pct": 96.1, "cell_offline": false},
+    {"assay_id": "a-004", "stage_no": 1, "vessel_tag": "CELL-1B", "captured_ts": 1732118000, "zinc_dust_g_l": 5.4, "cell_temp_c": 82.8, "ph_acidity": 4.42, "feed_co_ni_mg_l": 49.2, "redissolve_co_mg_l": 0.31, "orp_mv": -536.0, "removal_pct": 96.5, "cell_offline": false},
+    {"assay_id": "a-005", "stage_no": 2, "vessel_tag": "CELL-2A", "captured_ts": 1732154000, "zinc_dust_g_l": 3.8, "cell_temp_c": 75.5, "ph_acidity": 4.78, "feed_co_ni_mg_l": 21.0, "redissolve_co_mg_l": 0.24, "orp_mv": -512.0, "removal_pct": 91.6, "cell_offline": false},
+    {"assay_id": "a-006", "stage_no": 2, "vessel_tag": "CELL-2A", "captured_ts": 1732190000, "zinc_dust_g_l": 3.9, "cell_temp_c": 76.0, "ph_acidity": 4.74, "feed_co_ni_mg_l": 21.8, "redissolve_co_mg_l": 0.22, "orp_mv": -518.0, "removal_pct": 92.1, "cell_offline": false},
+    {"assay_id": "a-007", "stage_no": 2, "vessel_tag": "CELL-2B", "captured_ts": 1732226000, "zinc_dust_g_l": 3.1, "cell_temp_c": 70.2, "ph_acidity": 5.25, "feed_co_ni_mg_l": 29.4, "redissolve_co_mg_l": 1.42, "orp_mv": -365.0, "removal_pct": 76.4, "cell_offline": false},
+    {"assay_id": "a-008", "stage_no": 2, "vessel_tag": "CELL-2B", "captured_ts": 1732262000, "zinc_dust_g_l": 3.2, "cell_temp_c": 70.8, "ph_acidity": 5.19, "feed_co_ni_mg_l": 28.9, "redissolve_co_mg_l": 1.28, "orp_mv": -372.0, "removal_pct": 78.0, "cell_offline": false},
+    {"assay_id": "a-009", "stage_no": 3, "vessel_tag": "CELL-3A", "captured_ts": 1732298000, "zinc_dust_g_l": 4.1, "cell_temp_c": 77.8, "ph_acidity": 4.62, "feed_co_ni_mg_l": 23.4, "redissolve_co_mg_l": 0.19, "orp_mv": -528.0, "removal_pct": 93.4, "cell_offline": false},
+    {"assay_id": "a-010", "stage_no": 3, "vessel_tag": "CELL-3A", "captured_ts": 1732334000, "zinc_dust_g_l": 4.2, "cell_temp_c": 78.1, "ph_acidity": 4.60, "feed_co_ni_mg_l": 23.8, "redissolve_co_mg_l": 0.17, "orp_mv": -531.0, "removal_pct": 93.9, "cell_offline": false},
+    {"assay_id": "a-011", "stage_no": 3, "vessel_tag": "CELL-OFFLINE", "captured_ts": 1732350000, "zinc_dust_g_l": 0.0, "cell_temp_c": 0.0, "ph_acidity": 0.0, "feed_co_ni_mg_l": 0.0, "redissolve_co_mg_l": 0.0, "orp_mv": 0.0, "removal_pct": 0.0, "cell_offline": true}
+  ]
+}
